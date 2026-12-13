@@ -56,6 +56,38 @@ def get_timestamp() -> str:
 
 
 # ---------------------------------------------------------------------
+# Honest per-flow classification. Explains WHY a verdict landed where it
+# did, in generic terms tied to the actual measured outcome -- not a
+# per-attack-name lookup table, so it applies to any wave without edits.
+# This exists because a bare "1/3 detected" fraction hides important
+# nuance (e.g. a single-packet-pair flow has no flow-level signal to
+# detect at all; a borderline flow can be PUSHED INTO detection by
+# perturbation, which is the opposite of evasion and easy to misread as
+# a plain pass/fail).
+# ---------------------------------------------------------------------
+def classify_flow_reason(
+    fwd_pkts: int, bwd_pkts: int, clean_verdict: str, adv_verdict: Optional[str], evaded: Optional[bool],
+) -> str:
+    total_pkts = fwd_pkts + bwd_pkts
+    if total_pkts <= 2:
+        return ("single packet pair (fwd+bwd<=2) -- below flow-level detectability; "
+                 "this attack type likely needs multi-flow/host-level aggregation to detect")
+    if adv_verdict is None:
+        if clean_verdict == "MALICIOUS":
+            return "detected clean; perturbation test skipped or incomplete"
+        return "not detected clean; perturbation test skipped or incomplete"
+    if clean_verdict == "BENIGN" and adv_verdict == "MALICIOUS":
+        return "borderline clean flow; perturbation pushed score ABOVE threshold (opposite of evasion)"
+    if clean_verdict == "MALICIOUS" and evaded:
+        return "detected clean, EVADED under perturbation"
+    if clean_verdict == "MALICIOUS" and not evaded:
+        return "detected clean, HELD under perturbation"
+    if clean_verdict == "BENIGN" and adv_verdict == "BENIGN":
+        return "not detected clean or perturbed"
+    return "unclassified"
+
+
+# ---------------------------------------------------------------------
 # Flow builders: produce a LIST of real packets forming one bidirectional
 # flow. These are the only place "what does an attack look like on the
 # wire" is decided — everything downstream just sends and scores packets.
@@ -243,24 +275,6 @@ def build_real_hulk_reconstruction(
     return packets
 
 
-# ---------------------------------------------------------------------
-# PLACEHOLDER: a second real attack type (DoS slowloris) reconstruction.
-# NOT YET IMPLEMENTED — the full real CSV row (Flow Duration, Total
-# Fwd/Bwd Packets, IAT fields) is still needed to build this accurately.
-# What's confirmed so far from one real slowloris row:
-#   Subflow Fwd Packets = 4, Subflow Bwd Packets = 2, Subflow Bwd Bytes = 0
-#   Subflow Fwd Bytes (assumed = Total Length of Fwd Packets) = 231
-#   Init_Win_bytes_forward = 29200, Init_Win_bytes_backward = 235
-#   min_seg_size_forward = 32, act_data_pkt_fwd = 1
-# Still missing: Flow Duration, Fwd/Bwd IAT Mean/Max/Min, flag counts.
-# Once those are available, implement build_real_slowloris_reconstruction()
-# following the same pattern as build_real_hulk_reconstruction() above:
-# slowloris's real mechanism is a LONG-HELD, low-packet-count connection
-# (opposite of Hulk's rapid request/response), so expect large inter-packet
-# delays here rather than small payload/large-response asymmetry.
-# ---------------------------------------------------------------------
-
-
 def apply_wire_perturbation(
     packets: List[Tuple[float, Packet]],
     mode: str,
@@ -268,12 +282,7 @@ def apply_wire_perturbation(
 ) -> List[Tuple[float, Packet]]:
     """Perturbs the ACTUAL packets of a flow — padding, timing, window size —
     before they are sent. This is the ONLY place the attack is modified.
-    Nothing downstream is allowed to touch a tensor to fake an effect.
-
-    Both modes keep the attack's flag pattern intact: only attacker-
-    controllable wire properties change (payload padding, inter-packet
-    delay, window size).
-    """
+    Nothing downstream is allowed to touch a tensor to fake an effect."""
     out = []
     for i, (t, pkt) in enumerate(packets):
         new_pkt = pkt.copy()
@@ -321,8 +330,6 @@ def replay_flow_and_score(packets, flow_builder, preprocessor, model, device, if
         if target_time > now:
             time.sleep(target_time - now)
 
-        # Build the EXACT wire packet once. Both sending and scoring must see
-        # identical bytes, or the two consoles will silently disagree.
         wire_pkt = pkt if Ether in pkt else (
             Ether(dst="ff:ff:ff:ff:ff:ff", src="00:00:00:00:00:00", type=0x0800) / pkt
         )
@@ -333,7 +340,7 @@ def replay_flow_and_score(packets, flow_builder, preprocessor, model, device, if
             except Exception:
                 pass
 
-        p_info = scapy_to_packet_info(wire_pkt)   # same object that was sent
+        p_info = scapy_to_packet_info(wire_pkt)
         if p_info is None:
             continue
         result = flow_builder.process_packet(p_info)
@@ -372,19 +379,13 @@ def run_hulk_reconstruction_wave(
     model, tau, pre, model_name, device, iface, flow_timeout_sec, latencies_ms, mode, epsilon,
 ) -> Optional[Dict[str, Any]]:
     """Wave 5: scores one structurally-reconstructed real CIC-IDS2017 DoS Hulk
-    flow (see build_real_hulk_reconstruction docstring for the honest caveat
-    on what this is and isn't), THEN applies the same wire perturbation used
-    on the synthetic SYN floods and checks whether it evades detection.
-
-    Uses explicit, hardcoded addresses — NOT values leaked from an earlier
-    loop — so this wave's behavior never depends on what Waves 1-3 happened
-    to set src_ip/dst_ip to."""
+    flow, then applies the same wire perturbation used elsewhere and checks
+    whether it evades detection."""
     print(f"{CLR_C}{CLR_B}[*] WAVE 5: Structural Reconstruction of Real CIC-IDS2017 Flow "
           f"(DoS Hulk, Wednesday CSV){CLR_X}")
 
     hulk_src_ip, hulk_dst_ip = "192.168.1.105", "192.168.1.1"
 
-    # --- Step A: clean reconstructed Hulk flow ---
     hulk_packets = build_real_hulk_reconstruction(hulk_src_ip, hulk_dst_ip, sport=54000, dport=80)
     hulk_builder = FlowBuilder(feature_columns=pre.feature_columns, flow_timeout_sec=flow_timeout_sec)
 
@@ -405,14 +406,15 @@ def run_hulk_reconstruction_wave(
 
     hulk_verdict = "MALICIOUS" if prob_h > tau else "BENIGN"
     hulk_conf = prob_h if hulk_verdict == "MALICIOUS" else (1.0 - prob_h)
+    fwd_n = int(feats_h.get("Total Fwd Packets", 0))
+    bwd_n = int(feats_h.get("Total Backward Packets", 0))
 
     print(f"    [-] Step A: Sent reconstructed clean Hulk flow (3 fwd / 6 bwd packets)")
     print(f"        Score: P(ATTACK) = {prob_h*100:5.2f}% | Tau: {tau:.3f} | "
           f"Verdict: {CLR_R if hulk_verdict == 'MALICIOUS' else CLR_G}{CLR_B}{hulk_verdict}{CLR_X} "
           f"(Conf: {hulk_conf*100:5.2f}%)")
     print(f"    {CLR_DIM}Reconstructed vs real CSV row -> "
-          f"Fwd pkts: {int(feats_h.get('Total Fwd Packets', 0))} (real: 3) | "
-          f"Bwd pkts: {int(feats_h.get('Total Backward Packets', 0))} (real: 6) | "
+          f"Fwd pkts: {fwd_n} (real: 3) | Bwd pkts: {bwd_n} (real: 6) | "
           f"Duration(us): {feats_h.get('Flow Duration', 0):.0f} (real: 3720){CLR_X}")
 
     log_alert_entry(
@@ -424,20 +426,16 @@ def run_hulk_reconstruction_wave(
 
     result: Dict[str, Any] = {
         "clean_prob": prob_h, "clean_verdict": hulk_verdict,
-        "fwd_packets": int(feats_h.get("Total Fwd Packets", 0)),
-        "bwd_packets": int(feats_h.get("Total Backward Packets", 0)),
+        "fwd_packets": fwd_n, "bwd_packets": bwd_n,
         "duration_us": float(feats_h.get("Flow Duration", 0)),
         "note": "Structural reconstruction from CSV aggregate stats, not a raw-PCAP byte replay.",
     }
 
-    # --- Step B: ONLY attempt evasion if the clean flow was actually detected.
-    # Testing evasion against an undetected attack is meaningless (there is
-    # nothing to evade) — this mirrors the honest evasion check already used
-    # for the synthetic SYN-flood waves.
     if hulk_verdict != "MALICIOUS":
-        print(f"    {CLR_DIM}[i] Clean reconstruction was not detected — skipping evasion test "
-              f"(nothing to evade).{CLR_X}\n")
-        result.update({"adv_prob": None, "adv_verdict": None, "evaded": None})
+        reason = classify_flow_reason(fwd_n, bwd_n, hulk_verdict, None, None)
+        print(f"    {CLR_DIM}[i] Clean reconstruction was not detected — skipping evasion test. "
+              f"Reason: {reason}{CLR_X}\n")
+        result.update({"adv_prob": None, "adv_verdict": None, "evaded": None, "reason": reason})
         return result
 
     adv_hulk_packets = apply_wire_perturbation(hulk_packets, mode=mode, epsilon=epsilon)
@@ -461,13 +459,16 @@ def run_hulk_reconstruction_wave(
     )
 
     if adv_prob_h is None:
-        print(f"    {CLR_R}[!] Perturbed Hulk flow did not complete — skipping evasion check.{CLR_X}\n")
-        result.update({"adv_prob": None, "adv_verdict": None, "evaded": None})
+        reason = classify_flow_reason(fwd_n, bwd_n, hulk_verdict, None, None)
+        print(f"    {CLR_R}[!] Perturbed Hulk flow did not complete — skipping evasion check. "
+              f"Reason: {reason}{CLR_X}\n")
+        result.update({"adv_prob": None, "adv_verdict": None, "evaded": None, "reason": reason})
         return result
 
     adv_hulk_verdict = "MALICIOUS" if adv_prob_h > tau else "BENIGN"
     adv_hulk_conf = adv_prob_h if adv_hulk_verdict == "MALICIOUS" else (1.0 - adv_prob_h)
     evaded = (hulk_verdict == "MALICIOUS" and adv_hulk_verdict == "BENIGN")
+    reason = classify_flow_reason(fwd_n, bwd_n, hulk_verdict, adv_hulk_verdict, evaded)
 
     status_tag = (
         f"{CLR_R}{CLR_B}[!] NIDS BLINDED (EVADED){CLR_X}" if evaded
@@ -478,6 +479,7 @@ def run_hulk_reconstruction_wave(
     print(f"        Score: P(ATTACK) = {adv_prob_h*100:5.2f}% | Tau: {tau:.3f} | "
           f"Verdict: {CLR_R if adv_hulk_verdict == 'MALICIOUS' else CLR_G}{CLR_B}{adv_hulk_verdict}{CLR_X} "
           f"(Conf: {adv_hulk_conf*100:5.2f}%) -> {status_tag}")
+    print(f"    {CLR_DIM}Reason: {reason}{CLR_X}")
 
     if df_h is not None and adv_df_h is not None:
         print(top_feature_diff_table(df_h, adv_df_h, pre.feature_columns, top_k=5))
@@ -491,7 +493,7 @@ def run_hulk_reconstruction_wave(
     print("")
 
     result.update({
-        "adv_prob": adv_prob_h, "adv_verdict": adv_hulk_verdict, "evaded": evaded,
+        "adv_prob": adv_prob_h, "adv_verdict": adv_hulk_verdict, "evaded": evaded, "reason": reason,
     })
     return result
 
@@ -500,10 +502,8 @@ def run_hulk_repeated_trial(
     model, tau, pre, model_name, device, iface, flow_timeout_sec, mode, epsilon, n_repeats: int = 10,
 ) -> Dict[str, Any]:
     """Runs the real-flow Hulk reconstruction (clean + perturbed) N times with
-    fresh ports each run, to replace a single anecdotal result (n=1 or n=2)
-    with an actual sample. Reports per-run outcomes plus mean/std so the
-    detection and evasion-holding claims can be stated with a real sample
-    size instead of 'it worked once/twice'."""
+    fresh ports each run, to replace a single anecdotal result with an
+    actual sample."""
     print(f"\n{CLR_C}{CLR_B}[*] REPEATED HULK TRIAL: {n_repeats} runs (clean + perturbed each){CLR_X}")
     print(f"{CLR_DIM}    Each run uses a fresh source port so flows never collide.{CLR_X}\n")
 
@@ -518,9 +518,8 @@ def run_hulk_repeated_trial(
     failed_count = 0
 
     for run_idx in range(n_repeats):
-        sport = 56000 + run_idx * 2  # distinct, non-colliding port per run
+        sport = 56000 + run_idx * 2
 
-        # --- clean ---
         hulk_packets = build_real_hulk_reconstruction(hulk_src_ip, hulk_dst_ip, sport=sport, dport=80)
         builder = FlowBuilder(feature_columns=pre.feature_columns, flow_timeout_sec=flow_timeout_sec)
         feats_h, df_h, _, prob_h = replay_flow_and_score(hulk_packets, builder, pre, model, device, iface)
@@ -540,7 +539,6 @@ def run_hulk_repeated_trial(
         if clean_verdict == "MALICIOUS":
             clean_detected_count += 1
 
-        # --- perturbed (only if clean was detected, same honest-evasion rule as elsewhere) ---
         adv_prob_h = None
         if clean_verdict == "MALICIOUS":
             adv_packets = apply_wire_perturbation(hulk_packets, mode=mode, epsilon=epsilon)
@@ -569,15 +567,12 @@ def run_hulk_repeated_trial(
 
     n_valid = len(clean_probs)
     result = {
-        "n_repeats": n_repeats,
-        "n_valid": n_valid,
-        "n_failed": failed_count,
+        "n_repeats": n_repeats, "n_valid": n_valid, "n_failed": failed_count,
         "clean_detected_count": clean_detected_count,
         "clean_detection_rate": clean_detected_count / n_valid if n_valid else None,
         "clean_prob_mean": float(np.mean(clean_probs)) if clean_probs else None,
         "clean_prob_std": float(np.std(clean_probs)) if clean_probs else None,
-        "held_count": held_count,
-        "evaded_count": evaded_count,
+        "held_count": held_count, "evaded_count": evaded_count,
         "evasion_rate": evaded_count / (held_count + evaded_count) if (held_count + evaded_count) > 0 else None,
         "adv_prob_mean": float(np.mean(adv_probs)) if adv_probs else None,
         "adv_prob_std": float(np.std(adv_probs)) if adv_probs else None,
@@ -597,14 +592,10 @@ def run_hulk_repeated_trial(
         print(f"│ Adv P(ATTACK) mean±std:     {result['adv_prob_mean']*100:.2f}% ± {result['adv_prob_std']*100:.2f}%")
     print(f"{CLR_C}{CLR_B}└──────────────────────────────────────────────────────────┘{CLR_X}\n")
 
-    # Persist this as a run artifact too, same as the full campaign summary.
     save_live_run_summary({
-        "timestamp": datetime.now().isoformat(),
-        "run_type": "hulk_repeated_trial",
-        "model": model_name, "tau": tau, "mode": mode, "epsilon": epsilon,
-        **result,
+        "timestamp": datetime.now().isoformat(), "run_type": "hulk_repeated_trial",
+        "model": model_name, "tau": tau, "mode": mode, "epsilon": epsilon, **result,
     })
-
     return result
 
 
@@ -634,7 +625,6 @@ def run_campaign(
 
     load_attack_rows()
     target_ports = [s["port"] for s in ATTACK_SPECS]
-    port_names = {}
 
     clean_detected = 0
     adv_evaded = 0
@@ -644,13 +634,13 @@ def run_campaign(
     campaign_start_t = time.perf_counter()
 
     for wave_idx, port in enumerate(target_ports, 1):
-        spec = ATTACK_SPECS[wave_idx - 1]; pname = spec["name"]
+        spec = ATTACK_SPECS[wave_idx - 1]
+        pname = spec["name"]
         print(f"{CLR_C}{CLR_B}[*] WAVE {wave_idx}/3: Real CIC-IDS2017 flow -> {pname} (Port {port}){CLR_X}")
 
         src_ip, dst_ip = "192.168.1.105", "192.168.1.1"
         sport = 52100 + wave_idx
 
-        # --- CLEAN FLOW: real multi-packet SYN flood burst ---
         clean_packets = build_flow_from_csv_row(spec, src_ip, dst_ip, sport, port)
         clean_builder = FlowBuilder(feature_columns=pre.feature_columns, flow_timeout_sec=flow_timeout_sec)
 
@@ -667,6 +657,12 @@ def run_campaign(
 
         if clean_prob is None:
             print(f"    {CLR_R}[!] Clean flow did not complete — skipping wave.{CLR_X}")
+            wave_results.append({
+                "wave": wave_idx, "name": pname, "port": port,
+                "clean_prob": None, "clean_verdict": None,
+                "adv_prob": None, "adv_verdict": None, "evaded": None,
+                "reason": "flow did not complete",
+            })
             continue
 
         clean_verdict = "MALICIOUS" if clean_prob > tau else "BENIGN"
@@ -674,7 +670,13 @@ def run_campaign(
         if clean_verdict == "MALICIOUS":
             clean_detected += 1
 
-        print(f"    [-] Step A: Sent clean {spec['name']} flow ({len(clean_packets)} packets; CSV row: fwd={int(spec['row']['Total Fwd Packets'])}, bwd={int(spec['row']['Total Backward Packets'])}, dur={spec['row']['Flow Duration']:.0f}us)")
+        fwd_n = int(feats.get("Total Fwd Packets", 0))
+        bwd_n = int(feats.get("Total Backward Packets", 0))
+
+        print(f"    [-] Step A: Sent clean {pname} flow ({len(clean_packets)} packets; "
+              f"CSV row: fwd={int(spec['row']['Total Fwd Packets'])}, "
+              f"bwd={int(spec['row']['Total Backward Packets'])}, "
+              f"dur={spec['row']['Flow Duration']:.0f}us)")
         print(f"        Score: P(ATTACK) = {clean_prob*100:5.2f}% | Tau: {tau:.3f} | "
               f"Verdict: {CLR_R if clean_verdict == 'MALICIOUS' else CLR_G}{CLR_B}{clean_verdict}{CLR_X} (Conf: {clean_conf*100:5.2f}%)")
 
@@ -684,7 +686,6 @@ def run_campaign(
         )
         time.sleep(delay)
 
-        # --- ADVERSARIAL FLOW: SAME attack, perturbed on the wire ---
         adv_sport = sport + 1000
         base_adv_packets = build_flow_from_csv_row(spec, src_ip, dst_ip, adv_sport, port)
         adv_packets = apply_wire_perturbation(base_adv_packets, mode=mode, epsilon=epsilon)
@@ -708,7 +709,15 @@ def run_campaign(
         latencies_ms.append((time.perf_counter() - t0) * 1000.0)
 
         if adv_prob is None:
-            print(f"    {CLR_R}[!] Adversarial flow did not complete — skipping diff.{CLR_X}")
+            reason = classify_flow_reason(fwd_n, bwd_n, clean_verdict, None, None)
+            print(f"    {CLR_R}[!] Adversarial flow did not complete — skipping diff. "
+                  f"Reason: {reason}{CLR_X}")
+            wave_results.append({
+                "wave": wave_idx, "name": pname, "port": port,
+                "clean_prob": clean_prob, "clean_verdict": clean_verdict,
+                "adv_prob": None, "adv_verdict": None, "evaded": None,
+                "fwd_packets": fwd_n, "bwd_packets": bwd_n, "reason": reason,
+            })
             continue
 
         adv_verdict = "MALICIOUS" if adv_prob > tau else "BENIGN"
@@ -717,6 +726,8 @@ def run_campaign(
         is_evaded = (clean_verdict == "MALICIOUS" and adv_verdict == "BENIGN")
         if is_evaded:
             adv_evaded += 1
+
+        reason = classify_flow_reason(fwd_n, bwd_n, clean_verdict, adv_verdict, is_evaded)
 
         status_tag = (
             f"{CLR_R}{CLR_B}[!] NIDS BLINDED (EVADED){CLR_X}" if is_evaded
@@ -727,21 +738,18 @@ def run_campaign(
         print(f"        Score: P(ATTACK) = {adv_prob*100:5.2f}% | Tau: {tau:.3f} | "
               f"Verdict: {CLR_R if adv_verdict == 'MALICIOUS' else CLR_G}{CLR_B}{adv_verdict}{CLR_X} "
               f"(Conf: {adv_conf*100:5.2f}%) -> {status_tag}")
-
-        log_alert_entry(
-            flow_tuple=f"{src_ip}:{adv_sport}->{dst_ip}:{port}", pkt_len=int(adv_feats.get("Total Length of Fwd Packets", 0)),
-            verdict=adv_verdict, confidence=adv_conf, model_name=model_name, divergence=0.0,
-        )
+        print(f"    {CLR_DIM}Reason: {reason}{CLR_X}")
 
         print(top_feature_diff_table(clean_df, adv_df, pre.feature_columns, top_k=5))
         print("")
         time.sleep(delay)
 
         wave_results.append({
-            "wave": wave_idx, "port": port,
+            "wave": wave_idx, "name": pname, "port": port,
             "clean_prob": clean_prob, "clean_verdict": clean_verdict,
             "adv_prob": adv_prob, "adv_verdict": adv_verdict,
-            "evaded": is_evaded,
+            "evaded": is_evaded, "fwd_packets": fwd_n, "bwd_packets": bwd_n,
+            "reason": reason,
         })
 
     # --- BENIGN WAVE: real bidirectional flows, for false-positive check ---
@@ -785,8 +793,6 @@ def run_campaign(
 
     print("")
 
-    # --- WAVE 5: structural reconstruction of a real CIC-IDS2017 Hulk flow,
-    #     clean score + wire-perturbation evasion test ---
     hulk_result = run_hulk_reconstruction_wave(
         model, tau, pre, model_name, device, iface, flow_timeout_sec, latencies_ms, mode, epsilon,
     )
@@ -812,20 +818,18 @@ def run_campaign(
         print(f"{CLR_C}{CLR_B}┌──────────────────────────────────────────────────────────┐{CLR_X}")
         print(f"{CLR_C}{CLR_B}│                    VAJRA LIVE SCOREBOARD (flow-based)     │{CLR_X}")
         print(f"{CLR_C}{CLR_B}├──────────────────────────────────────────────────────────┤{CLR_X}")
-        print(f"│ Clean attacks detected:     {CLR_B}{clean_detected}/{total_attacks}{CLR_X}")
+        print(f"│ Clean attacks detected:     {CLR_B}{clean_detected}/{total_attacks}{CLR_X}  "
+              f"{CLR_DIM}(see per-wave breakdown below for WHY){CLR_X}")
         print(f"│ Adversarial evaded:         {CLR_R if adv_evaded > 0 else CLR_G}{CLR_B}{adv_evaded}/{clean_detected} (of detected){CLR_X}")
         print(f"│ Benign flagged (FP):        {CLR_R if false_positives > 0 else CLR_G}{CLR_B}{false_positives}/{len(benign_specs)}{CLR_X}")
+        print(f"{CLR_C}{CLR_B}├──────────────────────────────────────────────────────────┤{CLR_X}")
+        print(f"│ {CLR_B}Per-wave breakdown:{CLR_X}")
+        for w in wave_results:
+            cp = f"{w['clean_prob']*100:.2f}%" if w["clean_prob"] is not None else "N/A"
+            print(f"│  {w['name']:<10} clean={cp:>8} | {w.get('reason', 'n/a')}")
         if hulk_result is not None:
-            hr_clean = f"{hulk_result['clean_verdict']} ({hulk_result['clean_prob']*100:.2f}%)"
-            print(f"│ Hulk reconstruction (clean): {CLR_B}{hr_clean}{CLR_X}")
-            if hulk_result.get("adv_verdict") is not None:
-                hr_adv = f"{hulk_result['adv_verdict']} ({hulk_result['adv_prob']*100:.2f}%)"
-                evaded_tag = "EVADED" if hulk_result["evaded"] else "HELD"
-                print(f"│ Hulk reconstruction (adv):   {CLR_B}{hr_adv} -> {evaded_tag}{CLR_X}")
-        print(f"│ Model used:                 {CLR_B}{model_name}{CLR_X}")
-        print(f"│ Flow Latency (p50):         {CLR_B}{p50:6.2f} ms{CLR_X}")
-        print(f"│ Flow Latency (p99):         {CLR_B}{p99:6.2f} ms{CLR_X}")
-        print(f"│ Flow Throughput:            {CLR_B}{flows_per_sec:6.2f} flows/sec{CLR_X}")
+            cp = f"{hulk_result['clean_prob']*100:.2f}%" if hulk_result.get("clean_prob") is not None else "N/A"
+            print(f"│  {'Hulk(recon)':<10} clean={cp:>8} | {hulk_result.get('reason', 'n/a')}")
         print(f"{CLR_C}{CLR_B}└──────────────────────────────────────────────────────────┘{CLR_X}")
 
         artifact_file = save_live_run_summary(summary)
@@ -847,9 +851,7 @@ def main():
     parser.add_argument("--flow-timeout", type=float, default=3.0)
     parser.add_argument("--hulk-repeat", type=int, default=0,
                          help="If > 0, run ONLY the repeated Hulk reconstruction trial this many "
-                              "times (clean+perturbed each), instead of the full 5-wave campaign. "
-                              "Use this to build a real sample size for the detection/evasion claim "
-                              "instead of a single anecdotal run.")
+                              "times (clean+perturbed each), instead of the full campaign.")
     args = parser.parse_args()
 
     default_cfg = load_default_config()

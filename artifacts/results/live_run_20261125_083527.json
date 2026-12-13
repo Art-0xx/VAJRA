@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-11-25T08:35:27.954560",
+  "run_type": "hulk_repeated_trial",
+  "model": "baseline_model.pt",
+  "tau": 0.88,
+  "mode": "heuristic",
+  "epsilon": 0.05,
+  "n_repeats": 10,
+  "n_valid": 10,
+  "n_failed": 0,
+  "clean_detected_count": 10,
+  "clean_detection_rate": 1.0,
+  "clean_prob_mean": 0.9252338349819184,
+  "clean_prob_std": 0.0005655211303010597,
+  "held_count": 10,
+  "evaded_count": 0,
+  "evasion_rate": 0.0,
+  "adv_prob_mean": 0.927805918455124,
+  "adv_prob_std": 0.00017185262626540914
+}
