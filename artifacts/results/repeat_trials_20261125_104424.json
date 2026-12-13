@@ -1,0 +1,42 @@
+{
+  "model": "baseline_model.pt",
+  "tau": 0.88,
+  "mode": "heuristic",
+  "eps": 0.05,
+  "results": [
+    {
+      "spec": "DDoS",
+      "row_seed": 7,
+      "n": 10,
+      "csv_fwd": 3,
+      "csv_bwd": 5,
+      "csv_dur_us": 77674.0,
+      "clean_mean": 0.9597505450248718,
+      "clean_std": 0.0002920790749380448,
+      "adv_mean": 0.9819499671459198,
+      "adv_std": 7.434956301065322e-05,
+      "delta_mean": 0.022199422121047974,
+      "delta_ci95": 0.00022752346283803334,
+      "detected_clean": 10,
+      "detected_adv": 10,
+      "evaded": 0
+    },
+    {
+      "spec": "DoS Hulk",
+      "row_seed": 7,
+      "n": 10,
+      "csv_fwd": 5,
+      "csv_bwd": 7,
+      "csv_dur_us": 83618174.0,
+      "clean_mean": 0.9423359513282776,
+      "clean_std": 8.467304919450778e-05,
+      "adv_mean": 0.9297227442264557,
+      "adv_std": 0.00010786035412581438,
+      "delta_mean": -0.0126132071018219,
+      "delta_ci95": 7.965758696266223e-05,
+      "detected_clean": 10,
+      "detected_adv": 10,
+      "evaded": 0
+    }
+  ]
+}

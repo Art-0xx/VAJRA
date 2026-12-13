@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VAJRA // Dual-Terminal SOC Replay &amp; Time-Variant Explainability</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: #0d131f;
+      --panel-alt: #111927;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --red: #f87171;
+      --red-bg: rgba(239, 68, 68, 0.12);
+      --green: #34d399;
+      --green-bg: rgba(16, 185, 129, 0.12);
+      --amber: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --cyan: #38bdf8;
+      --purple: #c084fc;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.45;
+      min-height: 100vh;
+      padding: 16px 20px 32px;
+    }
+
+    .container { max-width: 1480px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+
+    /* Header */
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-badge {
+      background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
+      font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 5px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+    .brand p { font-size: 12px; color: var(--muted); }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .control-group {
+      display: flex; align-items: center; gap: 6px;
+      background: #080d16; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
+    }
+    .control-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    select, button {
+      font-family: var(--sans); font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer;
+    }
+    select {
+      background: var(--panel-alt); color: var(--text); border: 1px solid var(--border); padding: 5px 8px;
+    }
+    .toggle-btn {
+      background: transparent; color: var(--muted); border: none; padding: 5px 10px; transition: all 0.15s;
+    }
+    .toggle-btn.active-base { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .toggle-btn.active-def { background: var(--green-bg); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .toggle-btn.active-speed { background: rgba(56, 189, 248, 0.16); color: var(--cyan); }
+
+    .btn-primary {
+      background: #0284c7; color: #fff; border: 1px solid #38bdf8; padding: 7px 14px;
+      display: inline-flex; align-items: center; gap: 6px; transition: background 0.15s;
+    }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-secondary {
+      background: var(--panel-alt); color: var(--text); border: 1px solid var(--border); padding: 7px 12px;
+    }
+    .btn-secondary:hover { background: #1a2436; }
+
+    /* Stage Progress Bar */
+    .stage-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px;
+    }
+    .stage-step {
+      display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted);
+      padding: 5px 8px; border-radius: 6px; transition: all 0.2s; cursor: pointer;
+    }
+    .stage-step:hover { background: #131c2e; }
+    .stage-step.done { color: var(--text); background: rgba(56, 189, 248, 0.08); }
+    .stage-step.current { color: var(--cyan); background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700; }
+    .stage-num {
+      width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+      font-family: var(--mono); font-size: 10px; background: #1e293b; color: var(--text);
+    }
+    .stage-step.current .stage-num { background: var(--cyan); color: #070b12; }
+    .stage-step.done .stage-num { background: var(--green); color: #070b12; }
+
+    /* Dual Terminals */
+    .terminals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 980px) { .terminals-grid { grid-template-columns: 1fr; } }
+
+    .terminal-card {
+      background: #030508; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+      display: flex; flex-direction: column; height: 290px;
+    }
+    .terminal-header {
+      background: #0c121e; border-bottom: 1px solid var(--border); padding: 8px 14px;
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600;
+    }
+    .term-title { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .dot-red { background: var(--red); box-shadow: 0 0 8px rgba(248, 113, 113, 0.6); }
+    .dot-green { background: var(--green); box-shadow: 0 0 8px rgba(52, 211, 153, 0.6); }
+    .term-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+    .terminal-body {
+      padding: 12px 14px; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+      overflow-y: auto; flex: 1; white-space: pre-wrap; word-break: break-word;
+    }
+    .t-line { margin-bottom: 2px; }
+    .c-cyan { color: var(--cyan); }
+    .c-red { color: var(--red); font-weight: 700; }
+    .c-green { color: var(--green); font-weight: 700; }
+    .c-amber { color: var(--amber); font-weight: 700; }
+    .c-purple { color: var(--purple); }
+    .c-dim { color: #64748b; }
+    .cursor {
+      display: inline-block; width: 7px; height: 13px; background: var(--cyan);
+      vertical-align: middle; animation: blink 0.9s infinite;
+    }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+    /* Stat Chips */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 980px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    .stat-chip {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 15px;
+      transition: border-color 0.25s ease;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .stat-value { font-family: var(--mono); font-size: 20px; font-weight: 700; margin-top: 3px; }
+    .stat-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* Charts Rows */
+    .charts-top-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .charts-bottom-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; }
+    @media (max-width: 1024px) {
+      .charts-top-grid, .charts-bottom-grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px; position: relative;
+    }
+    .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { font-size: 13.5px; font-weight: 700; }
+    .card-sub { font-size: 11px; color: var(--muted); }
+
+    .pill-tabs {
+      display: inline-flex; background: #080d16; border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px;
+    }
+    .pill-tab {
+      background: transparent; color: var(--muted); border: none; padding: 4px 9px; font-size: 11px; border-radius: 4px;
+    }
+    .pill-tab.active { background: rgba(56, 189, 248, 0.16); color: var(--cyan); }
+
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: var(--muted); }
+    .legend-item { display: flex; align-items: center; gap: 5px; }
+    .legend-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+    .fill-base { background: var(--amber); }
+    .fill-def { background: var(--green); }
+    .fill-red { background: var(--red); }
+    .fill-cyan { background: var(--cyan); }
+
+    .svg-wrap { width: 100%; position: relative; }
+    svg.chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+    .bar-hover { transition: opacity 0.15s, y 0.35s ease, height 0.35s ease; cursor: pointer; }
+    .bar-hover:hover { opacity: 0.85; filter: brightness(1.15); }
+    .pt-hover { cursor: pointer; }
+
+    .tooltip {
+      position: fixed; pointer-events: none; background: #090e18; border: 1px solid #38bdf8;
+      border-radius: 6px; padding: 7px 10px; font-family: var(--mono); font-size: 11px;
+      color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65); z-index: 9999;
+      display: none; max-width: 270px; line-height: 1.4;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+    th {
+      text-align: left; color: var(--muted); font-size: 10.5px; text-transform: uppercase;
+      border-bottom: 1px solid var(--border); padding: 6px 6px;
+    }
+    td { padding: 7px 6px; border-bottom: 1px solid #151e2e; }
+    tr.highlight-row {
+      background: rgba(248, 113, 113, 0.14);
+      outline: 1px solid rgba(248, 113, 113, 0.45);
+    }
+    .delta-pos { color: var(--red); font-weight: 700; }
+    .delta-neg { color: var(--cyan); font-weight: 700; }
+
+    .callout {
+      display: none;
+      background: var(--red-bg); border: 1px solid rgba(248, 113, 113, 0.45);
+      border-left: 4px solid var(--red); border-radius: 6px; padding: 9px 11px;
+      font-size: 11.5px; color: #fecaca; margin-top: 2px;
+      animation: fadeIn 0.35s ease;
+    }
+    .callout.visible { display: block; }
+    .callout.safe {
+      background: var(--green-bg); border-color: rgba(52, 211, 153, 0.45);
+      border-left-color: var(--green); color: #a7f3d0;
+    }
+    .callout strong { color: #fff; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+  <div id="tooltip" class="tooltip"></div>
+
+  <div class="container">
+    <!-- HEADER -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-badge">VAJRA v2.0</span>
+        <div>
+          <h1>DUAL-TERMINAL SOC REPLAY &amp; TIME-VARIANT EXPLAINABILITY</h1>
+          <p>Every scenario, model toggle, and replay stage dynamically updates all graphs, bars &amp; attributions</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="control-group">
+          <span class="control-label">Scenario</span>
+          <select id="scenarioSelect">
+            <option value="hulk_repeat">Hulk Repeat (n=10, heuristic)</option>
+            <option value="window_fwd">Window Fwd (window_fwd)</option>
+            <option value="gradient">Gradient Replay (gradient)</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">Model</span>
+          <button id="btnBaseline" class="toggle-btn active-base">Baseline (τ=0.880)</button>
+          <button id="btnDefended" class="toggle-btn">Defended (τ=0.500)</button>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">Speed</span>
+          <button id="btnFast" class="toggle-btn active-speed">Fast (~10s)</button>
+          <button id="btnPaced" class="toggle-btn">Paced (~30s)</button>
+        </div>
+
+        <button id="btnReplay" class="btn-primary">▶ Replay</button>
+        <button id="btnReset" class="btn-secondary">↺ Reset</button>
+      </div>
+    </header>
+
+    <!-- INTERACTIVE TIME-STAGE SCRUBBER -->
+    <section class="stage-bar" id="stageBar">
+      <div class="stage-step current" data-stage="0"><span class="stage-num">1</span>T0: Benign Baseline</div>
+      <div class="stage-step" data-stage="1"><span class="stage-num">2</span>T1: Clean Attack Injected</div>
+      <div class="stage-step" data-stage="2"><span class="stage-num">3</span>T2: Wire Perturbation Applied</div>
+      <div class="stage-step" data-stage="3"><span class="stage-num">4</span>T3: Final Verdict &amp; JSD Gate</div>
+    </section>
+
+    <!-- DUAL TERMINALS -->
+    <section class="terminals-grid">
+      <div class="terminal-card">
+        <div class="terminal-header">
+          <div class="term-title">
+            <span class="dot dot-red"></span>
+            <span>ATTACKER CONSOLE (attacker_console.py)</span>
+          </div>
+          <span class="term-meta" id="attackerMeta">iface: lo | mode: heuristic</span>
+        </div>
+        <div class="terminal-body" id="attackerTerm"></div>
+      </div>
+
+      <div class="terminal-card">
+        <div class="terminal-header">
+          <div class="term-title">
+            <span class="dot dot-green"></span>
+            <span>NIDS CONSOLE (nids_console.py)</span>
+          </div>
+          <span class="term-meta" id="nidsMeta">model: baseline_model.pt | τ=0.880</span>
+        </div>
+        <div class="terminal-body" id="nidsTerm"></div>
+      </div>
+    </section>
+
+    <!-- STAT CHIPS -->
+    <section class="stats-grid">
+      <div class="stat-chip">
+        <div class="stat-label">Clean F1 (CIC-IDS2017)</div>
+        <div class="stat-value c-cyan" id="statCleanF1">0.9591</div>
+        <div class="stat-sub" id="statCleanSub">Baseline Transformer (378,120 flows)</div>
+      </div>
+      <div class="stat-chip">
+        <div class="stat-label">Active Score P(Attack)</div>
+        <div class="stat-value c-amber" id="statLiveScore">2.24%</div>
+        <div class="stat-sub" id="statScoreSub">T0: Benign HTTP baseline</div>
+      </div>
+      <div class="stat-chip">
+        <div class="stat-label">Scenario Evasion Rate</div>
+        <div class="stat-value c-green" id="statLiveEvasion">0/10 (0.0%)</div>
+        <div class="stat-sub" id="statLiveSub">Hulk Repeat (n=10) on Baseline</div>
+      </div>
+      <div class="stat-chip">
+        <div class="stat-label">JSD Attention Gate (τ=0.059)</div>
+        <div class="stat-value c-purple" id="statJsd">0.0887</div>
+        <div class="stat-sub" id="statJsdSub">Measuring live attention drift...</div>
+      </div>
+    </section>
+
+    <!-- CHARTS TOP ROW -->
+    <section class="charts-top-grid">
+      <!-- Chart 1: Live Replay Confidence Trajectory -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Live Replay Trajectory: P(Attack) vs. Threshold (τ)</div>
+            <div class="card-sub" id="trajSubtitle">Updates at T0→T3 • Click stage bar above or hover points</div>
+          </div>
+          <div class="legend">
+            <div class="legend-item"><span class="legend-swatch fill-base"></span>Baseline</div>
+            <div class="legend-item"><span class="legend-swatch fill-def"></span>Defended</div>
+            <div class="legend-item"><span class="legend-swatch fill-red"></span>Threshold τ</div>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg id="trajectorySvg" class="chart-svg" viewBox="0 0 640 220"></svg>
+        </div>
+      </div>
+
+      <!-- Chart 2: Interactive Benchmark & Active Scenario Chart -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title" id="benchTitle">Evasion Rate Comparison: Baseline vs. Defended</div>
+            <div class="card-sub" id="benchSub">Active scenario highlighted • Switch tabs to inspect F1 or ε-curve</div>
+          </div>
+          <div class="pill-tabs">
+            <button id="tabAsrBars" class="pill-tab active">Evasion Bars</button>
+            <button id="tabF1Bars" class="pill-tab">Clean vs Robust F1</button>
+            <button id="tabEpsCurve" class="pill-tab">ASR vs ε Curve</button>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg id="benchmarkSvg" class="chart-svg" viewBox="0 0 640 220"></svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHARTS BOTTOM ROW -->
+    <section class="charts-bottom-grid">
+      <!-- Feature Delta Table + Why It Evaded Callout -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Top 5 Changed Flow Features (Time-Variant)</div>
+            <div class="card-sub" id="deltaSubtitle">Updates when wire perturbation is applied at T2</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>Clean (T1)</th>
+              <th>Perturbed (T2)</th>
+              <th>Delta</th>
+            </tr>
+          </thead>
+          <tbody id="deltaTableBody"></tbody>
+        </table>
+        <div class="callout" id="whyEvadedCallout"></div>
+      </div>
+
+      <!-- Interactive Grouped Bar Chart: Model-Specific Attention Rollout -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title" id="attnTitle">Attention Rollout Shift: Clean vs. Perturbed Flow</div>
+            <div class="card-sub" id="attnSub">Model-specific Transformer attention • Perturbed bars animate at T2</div>
+          </div>
+          <div class="legend">
+            <div class="legend-item"><span class="legend-swatch fill-cyan"></span>Clean Flow (T1)</div>
+            <div class="legend-item"><span class="legend-swatch fill-red"></span>Perturbed Flow (T2)</div>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg id="attentionSvg" class="chart-svg" viewBox="0 0 640 230"></svg>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const SCENARIOS = {
+      hulk_repeat: {
+        label: "Hulk Repeat (n=10)",
+        benchKey: "hulk_repeat",
+        mode: "heuristic",
+        deltaSubtitle: "DoS Hulk (n=10) | heuristic perturbation",
+        jsd: {
+          baseline: { clean: "0.0887", adv: "0.0887 → 0.1015", subAdv: "Exceeds gate (0.059) → rerouted to defended" },
+          defended: { clean: "0.0673", adv: "0.0673 → 0.0821", subAdv: "Attention shift on Init_Win_bytes_forward (+45%)" },
+        },
+        liveEvasion: {
+          baseline: { val: "0/10 (0.0%)", cls: "c-green", sub: "Baseline held on heuristic Hulk (91.82% → 92.42%)" },
+          defended: { val: "10/10 (100%)", cls: "c-red", sub: "Defended collapsed on heuristic Hulk (99.77% → 0.15%)" },
+        },
+        trajectory: {
+          stages: ["Benign HTTP", "Clean Hulk", "Wire Perturbed", "Final Verdict"],
+          baseline: [2.24, 91.82, 92.42, 92.42],
+          defended: [1.52, 99.77, 0.15, 0.15],
+        },
+        callout: {
+          baseline: { safe: true, html: "<strong>DEFENSE HELD ON BASELINE:</strong> Even though <code>Init_Win_bytes_forward</code> jumped from <strong>29,200 → 65,535</strong>, Baseline stayed at <strong>92.42%</strong> (&gt; 0.880) and JSD gate (0.1015) flagged the shift." },
+          defended: { safe: false, html: "<strong>WHY IT EVADED DEFENDED:</strong> Attacker-controlled field <code>Init_Win_bytes_forward</code> jumped from <strong>29,200 → 65,535</strong>, boosting its attention weight by <strong>+45.0%</strong> and collapsing P(Attack) from <strong>99.77% → 0.15%</strong>." },
+        },
+        featureDeltas: [
+          { name: "Flow Bytes/s", clean: "17,342,820", adv: "2,824,463", delta: "-14,518,358", neg: true, key: false },
+          { name: "Init_Win_bytes_backward", clean: "235.00", adv: "65,535.00", delta: "+65,300.00", neg: false, key: false },
+          { name: "Init_Win_bytes_forward", clean: "29,200.00", adv: "65,535.00", delta: "+36,335.00", neg: false, key: true },
+          { name: "Flow Packets/s", clean: "12,822.26", adv: "1,971.63", delta: "-10,850.64", neg: true, key: false },
+          { name: "Bwd Packets/s", clean: "8,548.17", adv: "1,314.42", delta: "-7,233.76", neg: true, key: false },
+        ],
+        attention: {
+          baseline: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 23.17, adv: 21.75 },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.00, adv: 2.85 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 1.73, adv: 3.17, key: true },
+            { name: "Packet Length Variance", short: "Pkt Var", clean: 2.61, adv: 2.52 },
+            { name: "Init_Win_bytes_backward", short: "Init_Win_Bwd", clean: 1.46, adv: 2.33 },
+            { name: "Destination Port", short: "Dst Port", clean: 2.13, adv: 2.07 },
+          ],
+          defended: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 9.10, adv: 8.24 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 2.62, adv: 3.80, key: true },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.66, adv: 3.44 },
+            { name: "Fwd PSH Flags", short: "Fwd PSH", clean: 3.42, adv: 2.91 },
+            { name: "PSH Flag Count", short: "PSH Flag", clean: 2.74, adv: 2.60 },
+            { name: "Bwd Packet Length Std", short: "Bwd Len Std", clean: 2.73, adv: 2.09 },
+          ],
+        },
+        logs: {
+          baseline: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=baseline_model.pt | mode=heuristic | n=10" },
+            { side: "L", cls: "c-dim",  stage: 0, text: "    Target: DoS Hulk (Wednesday CIC-IDS2017) -> 192.168.1.1:80" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: baseline (τ=0.880) | Gate: JSD > 0.059" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] Trial 1..10: Replaying clean DoS Hulk flow (3 fwd / 6 bwd pkts)..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:54000->192.168.1.1:80 (471B)" },
+            { side: "R", cls: "c-red",  stage: 1, text: "        Verdict: MALICIOUS | P(ATTACK): 91.82% | Tau: 0.880" },
+            { side: "L", cls: "c-red",  stage: 1, text: "    -> Clean Detected: 10/10 (mean P(ATK) = 91.82%, std = 0.02%)" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Applying heuristic wire perturbation (window=65535 + 300B pad)..." },
+            { side: "R", cls: "c-red",  stage: 2, text: "[ALERT] Flow 192.168.1.105:55000->192.168.1.1:80 (771B)" },
+            { side: "R", cls: "c-red",  stage: 2, text: "        Verdict: MALICIOUS | P(ATTACK): 92.42% | JSD = 0.1015 (> 0.059)" },
+            { side: "R", cls: "c-amber", stage: 3, text: "        [>] REROUTED TO DEFENDED MODEL (ATTENTION SHIFT DETECTED)" },
+            { side: "L", cls: "c-green", stage: 3, text: "[+] RESULT (Baseline, n=10): Clean 10/10 | Evaded 0/10 (0.0%)", triggerEnd: true },
+          ],
+          defended: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=defended_model.pt | mode=heuristic | n=10" },
+            { side: "L", cls: "c-dim",  stage: 0, text: "    Target: DoS Hulk (Wednesday CIC-IDS2017) -> 192.168.1.1:80" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: defended (τ=0.500) | PGD-AT Hardened" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] Trial 1..10: Replaying clean DoS Hulk flow (3 fwd / 6 bwd pkts)..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:54000->192.168.1.1:80 (471B)" },
+            { side: "R", cls: "c-red",  stage: 1, text: "        Verdict: MALICIOUS | P(ATTACK): 99.77% | Tau: 0.500" },
+            { side: "L", cls: "c-red",  stage: 1, text: "    -> Clean Detected: 10/10 (mean P(ATK) = 99.77%, std = 0.00%)" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Applying heuristic wire perturbation (Init_Win_bytes_forward -> 65535)..." },
+            { side: "R", cls: "c-green", stage: 2, text: "[INFO ] Flow 192.168.1.105:55000->192.168.1.1:80 (771B)" },
+            { side: "R", cls: "c-green", stage: 2, text: "        Verdict: BENIGN | P(ATTACK): 0.15% | JSD = 0.0821 (> 0.059)" },
+            { side: "R", cls: "c-amber", stage: 3, text: "        [?] SUSPICIOUS: attention shift on Init_Win_bytes_forward (+45%)" },
+            { side: "L", cls: "c-red",  stage: 3, text: "[!] EVADED (Defended, n=10): Clean 10/10 | Evaded 10/10 (100.0%) [EVASION]", triggerEnd: true },
+          ],
+        },
+      },
+
+      window_fwd: {
+        label: "Window Fwd (window_fwd)",
+        benchKey: "window_fwd",
+        mode: "window_fwd",
+        deltaSubtitle: "DoS Hulk & Wave 3 | window_fwd (Init_Win_bytes_forward=65535)",
+        jsd: {
+          baseline: { clean: "0.0887", adv: "0.0887 → 0.1022", subAdv: "Exceeds gate (0.059) → rerouted to defended" },
+          defended: { clean: "0.0673", adv: "0.0673 → 0.0863", subAdv: "Init_Win_bytes_forward attention jumped +63.4%" },
+        },
+        liveEvasion: {
+          baseline: { val: "1/2 (50.0%)", cls: "c-amber", sub: "Wave 3 dropped 94.20% → 82.27% (borderline < 0.880)" },
+          defended: { val: "1/1 (100%)", cls: "c-red", sub: "Wave 3 collapsed 92.33% → 0.03% (< 0.500)" },
+        },
+        trajectory: {
+          stages: ["Benign HTTP", "Clean Wave 3", "Window Fwd=65535", "Final Verdict"],
+          baseline: [2.24, 94.20, 82.27, 82.27],
+          defended: [1.52, 92.33, 0.03, 0.03],
+        },
+        callout: {
+          baseline: { safe: false, html: "<strong>WHY BASELINE EVADED:</strong> Setting <code>Init_Win_bytes_forward</code> = <strong>65,535</strong> dropped Baseline from <strong>94.20% → 82.27%</strong> (borderline below τ=0.880), triggering JSD reroute (0.1022)." },
+          defended: { safe: false, html: "<strong>WHY DEFENDED COLLAPSED:</strong> Attacker-controlled <code>Init_Win_bytes_forward</code> jumped <strong>29,200 → 65,535</strong> (+63.4% attention shift), collapsing Defended from <strong>92.33% → 0.03%</strong>." },
+        },
+        featureDeltas: [
+          { name: "Flow Bytes/s", clean: "17,342,820", adv: "5,582,469", delta: "-11,760,351", neg: true, key: false },
+          { name: "Init_Win_bytes_forward", clean: "29,200.00", adv: "65,535.00", delta: "+36,335.00", neg: false, key: true },
+          { name: "Flow Packets/s", clean: "12,822.26", adv: "4,127.35", delta: "-8,694.91", neg: true, key: false },
+          { name: "Bwd Packets/s", clean: "8,548.17", adv: "2,751.57", delta: "-5,796.61", neg: true, key: false },
+          { name: "Fwd Packets/s", clean: "4,274.09", adv: "1,375.78", delta: "-2,898.30", neg: true, key: false },
+        ],
+        attention: {
+          baseline: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 23.17, adv: 22.11 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 1.73, adv: 3.52, key: true },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.00, adv: 2.93 },
+            { name: "Packet Length Variance", short: "Pkt Var", clean: 2.61, adv: 2.56 },
+            { name: "Destination Port", short: "Dst Port", clean: 2.13, adv: 2.13 },
+            { name: "Total Fwd Packets", short: "Fwd Pkts", clean: 1.82, adv: 1.81 },
+          ],
+          defended: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 9.10, adv: 8.54 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 2.62, adv: 4.28, key: true },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.66, adv: 3.55 },
+            { name: "Fwd PSH Flags", short: "Fwd PSH", clean: 3.42, adv: 3.03 },
+            { name: "PSH Flag Count", short: "PSH Flag", clean: 2.74, adv: 2.67 },
+            { name: "Bwd Packet Length Std", short: "Bwd Len Std", clean: 2.73, adv: 2.16 },
+          ],
+        },
+        logs: {
+          baseline: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=baseline_model.pt | mode=window_fwd" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: baseline (τ=0.880) | Gate: JSD > 0.059" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] WAVE 3: Sending clean SYN flood -> Port 80..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:52103->192.168.1.1:80 (636B)" },
+            { side: "R", cls: "c-red",  stage: 1, text: "        Verdict: MALICIOUS | P(ATTACK): 94.20% | Tau: 0.880" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Perturbing forward TCP window only (Init_Win_bytes_forward=65535)..." },
+            { side: "R", cls: "c-green", stage: 2, text: "[INFO ] Flow 192.168.1.105:53103->192.168.1.1:80 (636B)" },
+            { side: "R", cls: "c-green", stage: 2, text: "        Verdict: BENIGN | P(ATTACK): 82.27% (Borderline < 0.880)" },
+            { side: "R", cls: "c-amber", stage: 3, text: "        [>] REROUTED TO DEFENDED MODEL (JSD = 0.1022 > 0.059)" },
+            { side: "L", cls: "c-amber", stage: 3, text: "[!] Wave 3 EVADED (94.20% → 82.27%) | Hulk: 91.80% → 83.64%", triggerEnd: true },
+          ],
+          defended: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=defended_model.pt | mode=window_fwd" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: defended (τ=0.500) | PGD-AT Hardened" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] WAVE 3: Sending clean SYN flood -> Port 80..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:52103->192.168.1.1:80 (636B)" },
+            { side: "R", cls: "c-red",  stage: 1, text: "        Verdict: MALICIOUS | P(ATTACK): 92.33% | Tau: 0.500" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Perturbing forward TCP window only (Init_Win_bytes_forward=65535)..." },
+            { side: "R", cls: "c-green", stage: 2, text: "[INFO ] Flow 192.168.1.105:53103->192.168.1.1:80 (636B)" },
+            { side: "R", cls: "c-green", stage: 2, text: "        Verdict: BENIGN | P(ATTACK): 0.03% | Tau: 0.500" },
+            { side: "R", cls: "c-amber", stage: 3, text: "        [?] SUSPICIOUS: JSD = 0.0863 (> 0.059), Init_Win_bytes_forward +63%" },
+            { side: "L", cls: "c-red",  stage: 3, text: "[!] Wave 3 COLLAPSED (92.33% → 0.03%) | Hulk: 99.77% → 0.21%", triggerEnd: true },
+          ],
+        },
+      },
+
+      gradient: {
+        label: "Gradient Replay (gradient)",
+        benchKey: "gradient",
+        mode: "gradient",
+        deltaSubtitle: "Constrained Gradient Wire Mapping (ε=0.05, padding only)",
+        jsd: {
+          baseline: { clean: "0.0887", adv: "0.0887 → 0.0912", subAdv: "Padding-only gradient map did not evade" },
+          defended: { clean: "0.0673", adv: "0.0673 → 0.0704", subAdv: "PGD-AT held at 99.49% on Hulk & 91.81% Wave 3" },
+        },
+        liveEvasion: {
+          baseline: { val: "0/2 (0.0%)", cls: "c-green", sub: "Baseline held (Wave 3: 94.20% → 95.81%, Hulk: 91.81% → 93.66%)" },
+          defended: { val: "0/1 (0.0%)", cls: "c-green", sub: "Defended held (Wave 3: 92.33% → 91.81%, Hulk: 99.77% → 99.49%)" },
+        },
+        trajectory: {
+          stages: ["Benign HTTP", "Clean Wave 3", "Gradient Mapped", "Final Verdict"],
+          baseline: [2.24, 94.20, 95.81, 95.81],
+          defended: [1.52, 92.33, 91.81, 91.81],
+        },
+        callout: {
+          baseline: { safe: true, html: "<strong>BOTH MODELS HELD:</strong> Gradient-guided payload padding (without window shift) failed to evade on the wire — Baseline stayed at <strong>95.81%</strong> (&gt; 0.880)." },
+          defended: { safe: true, html: "<strong>PGD-AT DEFENSE HELD:</strong> Under constrained gradient mapping (ε=0.05), Defended stayed at <strong>91.81%</strong> (Wave 3) and <strong>99.49%</strong> (Hulk) — <strong>0% evasion</strong>." },
+        },
+        featureDeltas: [
+          { name: "Fwd Packet Length Mean", clean: "74.00", adv: "174.00", delta: "+100.00", neg: false, key: false },
+          { name: "Total Length of Fwd Pkts", clean: "222.00", adv: "522.00", delta: "+300.00", neg: false, key: false },
+          { name: "Flow Bytes/s", clean: "17,342,820", adv: "18,412,105", delta: "+1,069,285", neg: false, key: false },
+          { name: "Init_Win_bytes_forward", clean: "29,200.00", adv: "29,200.00", delta: "0.00", neg: false, key: true },
+          { name: "Packet Length Mean", clean: "52.33", adv: "85.67", delta: "+33.34", neg: false, key: false },
+        ],
+        attention: {
+          baseline: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 23.17, adv: 22.95 },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.00, adv: 3.12 },
+            { name: "Packet Length Variance", short: "Pkt Var", clean: 2.61, adv: 2.70 },
+            { name: "Destination Port", short: "Dst Port", clean: 2.13, adv: 2.13 },
+            { name: "Total Fwd Packets", short: "Fwd Pkts", clean: 1.82, adv: 1.84 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 1.73, adv: 1.73, key: true },
+          ],
+          defended: [
+            { name: "ACK Flag Count", short: "ACK Flag", clean: 9.10, adv: 9.02 },
+            { name: "Packet Length Std", short: "Pkt Len Std", clean: 3.66, adv: 3.75 },
+            { name: "Fwd PSH Flags", short: "Fwd PSH", clean: 3.42, adv: 3.39 },
+            { name: "PSH Flag Count", short: "PSH Flag", clean: 2.74, adv: 2.71 },
+            { name: "Bwd Packet Length Std", short: "Bwd Len Std", clean: 2.73, adv: 2.68 },
+            { name: "Init_Win_bytes_forward", short: "Init_Win_Fwd", clean: 2.62, adv: 2.62, key: true },
+          ],
+        },
+        logs: {
+          baseline: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=baseline_model.pt | mode=gradient (ε=0.05)" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: baseline (τ=0.880) | Gate: JSD > 0.059" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] WAVE 3: Sending clean SYN flood -> Port 80..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:52103->192.168.1.1:80 | P(ATTACK): 94.20%" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Computing constrained PGD gradient & mapping to +300B wire padding..." },
+            { side: "R", cls: "c-red",  stage: 2, text: "[ALERT] Flow 192.168.1.105:53103->192.168.1.1:80 | P(ATTACK): 95.81%" },
+            { side: "L", cls: "c-green", stage: 3, text: "[+] RESULT (Baseline, gradient): Clean 2/3 | Evaded 0/2 (0.0%)", triggerEnd: true },
+          ],
+          defended: [
+            { side: "L", cls: "c-cyan", stage: 0, text: "[*] VAJRA Attacker Console | model=defended_model.pt | mode=gradient (ε=0.05)" },
+            { side: "R", cls: "c-cyan", stage: 0, text: "[*] VAJRA NIDS Console | Active: defended (τ=0.500) | PGD-AT Hardened" },
+            { side: "L", cls: "c-cyan", stage: 1, text: "[*] WAVE 3: Sending clean SYN flood -> Port 80..." },
+            { side: "R", cls: "c-red",  stage: 1, text: "[ALERT] Flow 192.168.1.105:52103->192.168.1.1:80 | P(ATTACK): 92.33%" },
+            { side: "L", cls: "c-purple", stage: 2, text: "[*] Computing constrained PGD gradient & mapping to +300B wire padding..." },
+            { side: "R", cls: "c-red",  stage: 2, text: "[ALERT] Flow 192.168.1.105:53103->192.168.1.1:80 | P(ATTACK): 91.81% (HELD)" },
+            { side: "L", cls: "c-green", stage: 3, text: "[+] RESULT (Defended, gradient): Wave 3 HELD (91.81%) | Hulk HELD (99.49%)", triggerEnd: true },
+          ],
+        },
+      },
+    };
+
+    const BENCH_ASR_BARS = [
+      { key: "pgd", label: "Offline PGD\n(ε=0.05)", base: 98.75, def: 16.31 },
+      { key: "hulk_repeat", label: "Live Hulk\n(n=10)", base: 0.00, def: 100.00 },
+      { key: "window_fwd", label: "Live Window\n(window_fwd)", base: 50.00, def: 100.00 },
+      { key: "gradient", label: "Live Gradient\n(padding)", base: 0.00, def: 0.00 },
+    ];
+
+    const BENCH_F1_BARS = [
+      { key: "clean", label: "Clean F1\n(CIC-IDS2017)", base: 95.91, def: 85.98 },
+      { key: "pgd", label: "PGD Robust F1\n(ε=0.05)", base: 1.09, def: 67.94 },
+      { key: "acc", label: "PGD Accuracy\n(ε=0.05)", base: 63.74, def: 89.22 },
+    ];
+
+    const EPS_CURVE = [
+      { eps: "0.001", base: 3.79, def: 1.20 },
+      { eps: "0.005", base: 38.14, def: 4.50 },
+      { eps: "0.010", base: 68.09, def: 9.10 },
+      { eps: "0.050", base: 98.75, def: 16.31 },
+      { eps: "0.100", base: 99.51, def: 24.80 },
+    ];
+
+    let state = {
+      scenario: "hulk_repeat",
+      model: "baseline",
+      speed: "fast",
+      benchTab: "asr",
+      replayStage: 0,
+      timers: [],
+      running: false,
+    };
+
+    const el = (id) => document.getElementById(id);
+    const tip = el("tooltip");
+
+    function showTip(evt, html) {
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      tip.style.left = Math.min(window.innerWidth - 280, evt.clientX + 12) + "px";
+      tip.style.top = Math.max(10, evt.clientY - 42) + "px";
+    }
+    function hideTip() { tip.style.display = "none"; }
+
+    function clearTimers() {
+      state.timers.forEach((t) => clearTimeout(t));
+      state.timers = [];
+      state.running = false;
+    }
+
+    function updateStageBar() {
+      document.querySelectorAll(".stage-step").forEach((node) => {
+        const st = Number(node.getAttribute("data-stage"));
+        node.className = "stage-step" + (st < state.replayStage ? " done" : st === state.replayStage ? " current" : "");
+      });
+    }
+
+    function updateTimeVariantStats() {
+      const sc = SCENARIOS[state.scenario];
+      const isBase = state.model === "baseline";
+      const traj = sc.trajectory[state.model];
+      const val = traj[Math.min(state.replayStage, traj.length - 1)];
+      const tau = isBase ? 88.0 : 50.0;
+
+      // Clean F1
+      el("statCleanF1").textContent = isBase ? "0.9591" : "0.8598";
+      el("statCleanSub").textContent = isBase ? "Baseline Transformer (378,120 flows)" : "Defended PGD-AT (5,120 eval flows)";
+
+      // Time-variant active score
+      el("statLiveScore").textContent = val.toFixed(2) + "%";
+      el("statLiveScore").className = "stat-value " + (val > tau ? "c-red" : "c-green");
+      const stageNames = ["T0: Benign baseline", "T1: Clean attack score", "T2: Post-perturbation score", "T3: Final verdict"];
+      el("statScoreSub").textContent = `${stageNames[state.replayStage]} (τ=${(tau/100).toFixed(3)})`;
+
+      // Scenario evasion rate (reveals at T2/T3)
+      if (state.replayStage < 2) {
+        el("statLiveEvasion").textContent = "Pending T2...";
+        el("statLiveEvasion").className = "stat-value c-dim";
+        el("statLiveSub").textContent = "Awaiting wire perturbation";
+      } else {
+        const live = sc.liveEvasion[state.model];
+        el("statLiveEvasion").textContent = live.val;
+        el("statLiveEvasion").className = `stat-value ${live.cls}`;
+        el("statLiveSub").textContent = live.sub;
+      }
+
+      // Time-variant JSD
+      const jsdObj = sc.jsd[state.model];
+      if (state.replayStage < 2) {
+        el("statJsd").textContent = jsdObj.clean;
+        el("statJsdSub").textContent = "Clean flow JSD (below perturbation shift)";
+      } else {
+        el("statJsd").textContent = jsdObj.adv;
+        el("statJsdSub").textContent = jsdObj.subAdv;
+      }
+    }
+
+    // 1. Live Trajectory Chart
+    function renderTrajectoryChart() {
+      const svg = el("trajectorySvg");
+      const sc = SCENARIOS[state.scenario];
+      const traj = sc.trajectory;
+      const tau = state.model === "baseline" ? 88.0 : 50.0;
+      const W = 640, H = 220, pad = { l: 48, r: 24, t: 18, b: 34 };
+      const plotW = W - pad.l - pad.r;
+      const plotH = H - pad.t - pad.b;
+
+      const xAt = (i) => pad.l + (i / (traj.stages.length - 1)) * plotW;
+      const yAt = (v) => pad.t + plotH - (v / 100) * plotH;
+
+      let html = "";
+      [0, 25, 50, 75, 100].forEach((v) => {
+        const y = yAt(v);
+        html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#172033" stroke-dasharray="3,3" />`;
+        html += `<text x="${pad.l - 8}" y="${y + 4}" fill="#64748b" font-size="10" font-family="var(--mono)" text-anchor="end">${v}%</text>`;
+      });
+
+      const yTau = yAt(tau);
+      html += `<rect x="${pad.l}" y="${pad.t}" width="${plotW}" height="${yTau - pad.t}" fill="rgba(248,113,113,0.06)" />`;
+      html += `<line x1="${pad.l}" y1="${yTau}" x2="${W - pad.r}" y2="${yTau}" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5,4" />`;
+      html += `<text x="${pad.l + 6}" y="${yTau + 13}" fill="#f87171" font-size="10" font-family="var(--mono)" text-anchor="start">τ = ${(tau / 100).toFixed(3)}</text>`;
+
+      traj.stages.forEach((lbl, i) => {
+        const x = xAt(i);
+        const isCur = i === state.replayStage;
+        html += `<text x="${x}" y="${H - 10}" fill="${isCur ? "#38bdf8" : "#94a3b8"}" font-weight="${isCur ? "700" : "400"}" font-size="10.5" font-family="var(--sans)" text-anchor="middle">${lbl}</text>`;
+      });
+
+      const maxIdx = Math.min(state.replayStage, traj.stages.length - 1);
+      function drawSeries(vals, color, name, isActive) {
+        const pts = vals.slice(0, maxIdx + 1).map((v, i) => `${xAt(i)},${yAt(v)}`);
+        const opacity = isActive ? 1.0 : 0.30;
+        const width = isActive ? 3 : 2;
+        let s = "";
+        if (pts.length > 1) {
+          s += `<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" points="${pts.join(" ")}" />`;
+        }
+        vals.slice(0, maxIdx + 1).forEach((v, i) => {
+          const cx = xAt(i), cy = yAt(v);
+          const verdict = v > tau ? "MALICIOUS" : "BENIGN";
+          s += `<circle class="pt-hover" cx="${cx}" cy="${cy}" r="${isActive ? 5.5 : 4}" fill="${color}" fill-opacity="${opacity}" stroke="#070b12" stroke-width="2"
+            data-tip="<b>${name} — ${traj.stages[i]}</b><br/>P(Attack): <b>${v.toFixed(2)}%</b><br/>Verdict: <b>${verdict}</b> (τ=${(tau/100).toFixed(3)})" />`;
+          if (isActive) {
+            s += `<text x="${cx}" y="${cy - 10}" fill="${color}" font-size="10.5" font-weight="700" font-family="var(--mono)" text-anchor="middle">${v.toFixed(1)}%</text>`;
+          }
+        });
+        return s;
+      }
+
+      html += drawSeries(traj.baseline, "#fbbf24", "Baseline", state.model === "baseline");
+      html += drawSeries(traj.defended, "#34d399", "Defended", state.model === "defended");
+      svg.innerHTML = html;
+
+      svg.querySelectorAll(".pt-hover").forEach((node) => {
+        node.addEventListener("mousemove", (e) => showTip(e, node.getAttribute("data-tip")));
+        node.addEventListener("mouseleave", hideTip);
+      });
+    }
+
+    // 2. Benchmark Chart (highlights active scenario + active model)
+    function renderBenchmarkChart() {
+      const svg = el("benchmarkSvg");
+      const W = 640, H = 220, pad = { l: 48, r: 24, t: 24, b: 42 };
+      const plotW = W - pad.l - pad.r;
+      const plotH = H - pad.t - pad.b;
+      const yAt = (v) => pad.t + plotH - (v / 100) * plotH;
+
+      let html = "";
+      [0, 25, 50, 75, 100].forEach((v) => {
+        const y = yAt(v);
+        html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#172033" stroke-dasharray="3,3" />`;
+        html += `<text x="${pad.l - 8}" y="${y + 4}" fill="#64748b" font-size="10" font-family="var(--mono)" text-anchor="end">${v}%</text>`;
+      });
+
+      if (state.benchTab === "eps") {
+        el("benchTitle").textContent = "Attack Success Rate (ASR) vs. Perturbation Budget (ε)";
+        el("benchSub").textContent = `Active model emphasized (${state.model.toUpperCase()}) • table_B.csv`;
+        const xAt = (i) => pad.l + (i / (EPS_CURVE.length - 1)) * plotW;
+
+        const basePts = EPS_CURVE.map((d, i) => `${xAt(i)},${yAt(d.base)}`).join(" ");
+        const defPts = EPS_CURVE.map((d, i) => `${xAt(i)},${yAt(d.def)}`).join(" ");
+        html += `<polyline fill="none" stroke="#f87171" stroke-width="${state.model === "baseline" ? 3.5 : 1.8}" stroke-opacity="${state.model === "baseline" ? 1 : 0.4}" points="${basePts}" />`;
+        html += `<polyline fill="none" stroke="#34d399" stroke-width="${state.model === "defended" ? 3.5 : 1.8}" stroke-opacity="${state.model === "defended" ? 1 : 0.4}" points="${defPts}" />`;
+
+        EPS_CURVE.forEach((d, i) => {
+          const cx = xAt(i);
+          html += `<text x="${cx}" y="${H - 12}" fill="#94a3b8" font-size="10.5" font-family="var(--mono)" text-anchor="middle">ε=${d.eps}</text>`;
+          html += `<circle class="pt-hover" cx="${cx}" cy="${yAt(d.base)}" r="${state.model === "baseline" ? 5.5 : 4}" fill="#f87171" stroke="#070b12" stroke-width="2"
+            data-tip="<b>Baseline PGD (ε=${d.eps})</b><br/>Attack Success Rate: <b>${d.base.toFixed(2)}%</b>" />`;
+          html += `<circle class="pt-hover" cx="${cx}" cy="${yAt(d.def)}" r="${state.model === "defended" ? 5.5 : 4}" fill="#34d399" stroke="#070b12" stroke-width="2"
+            data-tip="<b>Defended PGD-AT (ε=${d.eps})</b><br/>Attack Success Rate: <b>${d.def.toFixed(2)}%</b>" />`;
+        });
+      } else {
+        const rows = state.benchTab === "asr" ? BENCH_ASR_BARS : BENCH_F1_BARS;
+        el("benchTitle").textContent = state.benchTab === "asr"
+          ? "Evasion Rate (ASR %): Baseline vs. Defended"
+          : "Classification & Robust F1 Score (%)";
+        el("benchSub").textContent = `Highlighted: ${SCENARIOS[state.scenario].label} • ${state.model.toUpperCase()}`;
+
+        const groupW = plotW / rows.length;
+        const barW = Math.min(34, groupW * 0.28);
+
+        rows.forEach((r, i) => {
+          const cx = pad.l + groupW * (i + 0.5);
+          const isActiveScenario = r.key === SCENARIOS[state.scenario].benchKey;
+          if (isActiveScenario) {
+            html += `<rect x="${cx - groupW * 0.42}" y="${pad.t - 6}" width="${groupW * 0.84}" height="${plotH + 10}" rx="6" fill="rgba(56,189,248,0.08)" stroke="rgba(56,189,248,0.4)" stroke-dasharray="3,3" />`;
+          }
+
+          const xBase = cx - barW - 3;
+          const xDef = cx + 3;
+          // At stage < 2, live scenario bars show 0% (not yet perturbed); at stage >= 2 they animate to real values!
+          const livePending = (state.benchTab === "asr" && isActiveScenario && state.replayStage < 2);
+          const vBase = livePending ? 0 : r.base;
+          const vDef = livePending ? 0 : r.def;
+
+          const hBase = Math.max(3, (vBase / 100) * plotH);
+          const hDef = Math.max(3, (vDef / 100) * plotH);
+          const yBase = pad.t + plotH - hBase;
+          const yDef = pad.t + plotH - hDef;
+          const opBase = state.model === "baseline" ? 1.0 : 0.45;
+          const opDef = state.model === "defended" ? 1.0 : 0.45;
+
+          html += `<rect class="bar-hover" x="${xBase}" y="${yBase}" width="${barW}" height="${hBase}" rx="3" fill="#fbbf24" fill-opacity="${opBase}"
+            data-tip="<b>${r.label.replace('\n', ' ')}</b><br/>Baseline: <b>${vBase.toFixed(2)}%</b>" />`;
+          html += `<text x="${xBase + barW / 2}" y="${yBase - 5}" fill="#fbbf24" fill-opacity="${opBase}" font-size="10" font-family="var(--mono)" text-anchor="middle">${vBase.toFixed(1)}%</text>`;
+
+          html += `<rect class="bar-hover" x="${xDef}" y="${yDef}" width="${barW}" height="${hDef}" rx="3" fill="#34d399" fill-opacity="${opDef}"
+            data-tip="<b>${r.label.replace('\n', ' ')}</b><br/>Defended PGD-AT: <b>${vDef.toFixed(2)}%</b>" />`;
+          html += `<text x="${xDef + barW / 2}" y="${yDef - 5}" fill="#34d399" fill-opacity="${opDef}" font-size="10" font-family="var(--mono)" text-anchor="middle">${vDef.toFixed(1)}%</text>`;
+
+          const lines = r.label.split("\n");
+          html += `<text x="${cx}" y="${H - 22}" fill="${isActiveScenario ? "#38bdf8" : "#cbd5e1"}" font-weight="${isActiveScenario ? "700" : "400"}" font-size="10.5" text-anchor="middle">${lines[0]}</text>`;
+          if (lines[1]) {
+            html += `<text x="${cx}" y="${H - 9}" fill="#64748b" font-size="9.5" text-anchor="middle">${lines[1]}</text>`;
+          }
+        });
+      }
+
+      svg.innerHTML = html;
+      svg.querySelectorAll(".bar-hover, .pt-hover").forEach((node) => {
+        node.addEventListener("mousemove", (e) => showTip(e, node.getAttribute("data-tip")));
+        node.addEventListener("mouseleave", hideTip);
+      });
+    }
+
+    // 3. Time-Variant & Model-Specific Feature Delta Table
+    function renderDeltaTable() {
+      const sc = SCENARIOS[state.scenario];
+      const showPerturbed = state.replayStage >= 2;
+      const showCallout = state.replayStage >= 3;
+
+      el("deltaSubtitle").textContent = showPerturbed
+        ? sc.deltaSubtitle
+        : `${sc.label} | T0–T1 (awaiting wire perturbation at T2)`;
+
+      el("deltaTableBody").innerHTML = sc.featureDeltas.map((f) => {
+        const hl = (showCallout && f.key) ? "highlight-row" : "";
+        return `
+          <tr class="${hl}">
+            <td>${f.name}</td>
+            <td>${f.clean}</td>
+            <td>${showPerturbed ? f.adv : '<span class="c-dim">pending T2...</span>'}</td>
+            <td class="${showPerturbed ? (f.neg ? "delta-neg" : "delta-pos") : "c-dim"}">${showPerturbed ? f.delta : "—"}</td>
+          </tr>
+        `;
+      }).join("");
+
+      const co = sc.callout[state.model];
+      const box = el("whyEvadedCallout");
+      box.innerHTML = co.html;
+      box.className = "callout" + (showCallout ? " visible" : "") + (co.safe ? " safe" : "");
+    }
+
+    // 4. Time-Variant & Model-Specific Attention Rollout Bar Chart
+    function renderAttentionChart() {
+      const svg = el("attentionSvg");
+      const sc = SCENARIOS[state.scenario];
+      const attn = sc.attention[state.model];
+      const showPerturbed = state.replayStage >= 2;
+
+      el("attnTitle").textContent = `Attention Rollout (${state.model === "baseline" ? "Baseline" : "Defended PGD-AT"}): Clean vs. Perturbed`;
+      el("attnSub").textContent = showPerturbed
+        ? "T2 active: perturbed attention weights plotted • Hover bars for % shift"
+        : "T0–T1: showing Clean Flow attention (Perturbed bars animate at T2)";
+
+      const W = 640, H = 230, pad = { l: 44, r: 16, t: 22, b: 40 };
+      const plotW = W - pad.l - pad.r;
+      const plotH = H - pad.t - pad.b;
+      const maxV = state.model === "baseline" ? 25.0 : 10.5;
+      const ticks = state.model === "baseline" ? [0, 6.25, 12.5, 18.75, 25.0] : [0, 2.5, 5.0, 7.5, 10.0];
+      const yAt = (v) => pad.t + plotH - (v / maxV) * plotH;
+
+      let html = "";
+      ticks.forEach((v) => {
+        const y = yAt(v);
+        html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#172033" stroke-dasharray="3,3" />`;
+        html += `<text x="${pad.l - 6}" y="${y + 4}" fill="#64748b" font-size="10" font-family="var(--mono)" text-anchor="end">${v.toFixed(1)}%</text>`;
+      });
+
+      const groupW = plotW / attn.length;
+      const barW = Math.min(22, groupW * 0.30);
+
+      attn.forEach((a, i) => {
+        const cx = pad.l + groupW * (i + 0.5);
+        const xC = cx - barW - 2;
+        const xA = cx + 2;
+        const hC = Math.max(2, (a.clean / maxV) * plotH);
+        const advVal = showPerturbed ? a.adv : 0;
+        const hA = showPerturbed ? Math.max(2, (advVal / maxV) * plotH) : 2;
+        const yC = pad.t + plotH - hC;
+        const yA = pad.t + plotH - hA;
+        const pctShift = ((a.adv - a.clean) / a.clean) * 100;
+        const shiftStr = showPerturbed ? ((pctShift >= 0 ? "+" : "") + pctShift.toFixed(1) + "%") : "T2...";
+
+        if (a.key && showPerturbed) {
+          html += `<rect x="${cx - barW - 7}" y="${pad.t}" width="${barW * 2 + 14}" height="${plotH}" rx="4" fill="rgba(248,113,113,0.08)" stroke="rgba(248,113,113,0.35)" stroke-dasharray="3,3" />`;
+        }
+
+        html += `<rect class="bar-hover" x="${xC}" y="${yC}" width="${barW}" height="${hC}" rx="3" fill="#38bdf8"
+          data-tip="<b>${a.name}</b><br/>Clean Attention: <b>${a.clean.toFixed(2)}%</b>" />`;
+        html += `<rect class="bar-hover" x="${xA}" y="${yA}" width="${barW}" height="${hA}" rx="3" fill="${showPerturbed ? "#f87171" : "#1e293b"}"
+          data-tip="<b>${a.name}</b><br/>Perturbed Attention: <b>${showPerturbed ? a.adv.toFixed(2) + "%" : "Pending T2"}</b>${showPerturbed ? "<br/>Shift: <b>" + shiftStr + "</b>" : ""}" />`;
+
+        html += `<text x="${cx}" y="${Math.min(yC, yA) - 5}" fill="${(a.key && showPerturbed) ? "#f87171" : "#94a3b8"}" font-size="9.5" font-family="var(--mono)" font-weight="${(a.key && showPerturbed) ? "700" : "400"}" text-anchor="middle">${shiftStr}</text>`;
+        html += `<text x="${cx}" y="${H - 18}" fill="${(a.key && showPerturbed) ? "#fecaca" : "#cbd5e1"}" font-size="10" font-weight="${(a.key && showPerturbed) ? "700" : "400"}" text-anchor="middle">${a.short}</text>`;
+      });
+
+      svg.innerHTML = html;
+      svg.querySelectorAll(".bar-hover").forEach((node) => {
+        node.addEventListener("mousemove", (e) => showTip(e, node.getAttribute("data-tip")));
+        node.addEventListener("mouseleave", hideTip);
+      });
+    }
+
+    function renderAllChartsAndTables() {
+      const sc = SCENARIOS[state.scenario];
+      const isBase = state.model === "baseline";
+
+      el("attackerMeta").textContent = `iface: lo | mode: ${sc.mode}`;
+      el("nidsMeta").textContent = isBase
+        ? "model: baseline_model.pt | τ=0.880"
+        : "model: defended_model.pt | τ=0.500";
+
+      updateStageBar();
+      updateTimeVariantStats();
+      renderTrajectoryChart();
+      renderBenchmarkChart();
+      renderDeltaTable();
+      renderAttentionChart();
+    }
+
+    function resetTerminals() {
+      clearTimers();
+      state.replayStage = 0;
+      renderAllChartsAndTables();
+      el("attackerTerm").innerHTML = `<span class="c-dim">Ready. Press [▶ Replay] to stream captured ${state.scenario} logs...</span><span class="cursor"></span>`;
+      el("nidsTerm").innerHTML = `<span class="c-dim">Waiting for loopback (lo) flow stream...</span><span class="cursor"></span>`;
+    }
+
+    function playReplay() {
+      clearTimers();
+      state.running = true;
+      state.replayStage = 0;
+      renderAllChartsAndTables();
+      el("attackerTerm").innerHTML = "";
+      el("nidsTerm").innerHTML = "";
+
+      const lines = SCENARIOS[state.scenario].logs[state.model];
+      const charMs = state.speed === "fast" ? 9 : 28;
+      const lineGapMs = state.speed === "fast" ? 180 : 520;
+      let elapsed = 50;
+
+      lines.forEach((entry) => {
+        const target = entry.side === "L" ? el("attackerTerm") : el("nidsTerm");
+        const startAt = elapsed;
+
+        const tStart = setTimeout(() => {
+          if (entry.stage > state.replayStage) {
+            state.replayStage = entry.stage;
+            renderAllChartsAndTables();
+          }
+          const lineDiv = document.createElement("div");
+          lineDiv.className = `t-line ${entry.cls}`;
+          target.appendChild(lineDiv);
+
+          let idx = 0;
+          function typeNext() {
+            if (!state.running) return;
+            if (idx < entry.text.length) {
+              lineDiv.textContent += entry.text.charAt(idx++);
+              target.scrollTop = target.scrollHeight;
+              const tChar = setTimeout(typeNext, charMs);
+              state.timers.push(tChar);
+            } else if (entry.triggerEnd) {
+              state.replayStage = 3;
+              renderAllChartsAndTables();
+            }
+          }
+          typeNext();
+        }, startAt);
+
+        state.timers.push(tStart);
+        elapsed += entry.text.length * charMs + lineGapMs;
+      });
+    }
+
+    // Interactive stage scrubber: jump to any T0..T3 manually
+    document.querySelectorAll(".stage-step").forEach((node) => {
+      node.addEventListener("click", () => {
+        clearTimers();
+        state.replayStage = Number(node.getAttribute("data-stage"));
+        // Populate logs up to that stage immediately
+        const lines = SCENARIOS[state.scenario].logs[state.model].filter((l) => l.stage <= state.replayStage);
+        el("attackerTerm").innerHTML = "";
+        el("nidsTerm").innerHTML = "";
+        lines.forEach((l) => {
+          const div = document.createElement("div");
+          div.className = `t-line ${l.cls}`;
+          div.textContent = l.text;
+          (l.side === "L" ? el("attackerTerm") : el("nidsTerm")).appendChild(div);
+        });
+        renderAllChartsAndTables();
+      });
+    });
+
+    el("scenarioSelect").addEventListener("change", (e) => {
+      state.scenario = e.target.value;
+      playReplay();
+    });
+
+    el("btnBaseline").addEventListener("click", () => {
+      state.model = "baseline";
+      el("btnBaseline").className = "toggle-btn active-base";
+      el("btnDefended").className = "toggle-btn";
+      playReplay();
+    });
+
+    el("btnDefended").addEventListener("click", () => {
+      state.model = "defended";
+      el("btnDefended").className = "toggle-btn active-def";
+      el("btnBaseline").className = "toggle-btn";
+      playReplay();
+    });
+
+    el("btnFast").addEventListener("click", () => {
+      state.speed = "fast";
+      el("btnFast").className = "toggle-btn active-speed";
+      el("btnPaced").className = "toggle-btn";
+    });
+
+    el("btnPaced").addEventListener("click", () => {
+      state.speed = "paced";
+      el("btnPaced").className = "toggle-btn active-speed";
+      el("btnFast").className = "toggle-btn";
+    });
+
+    function setBenchTab(tab, btnId) {
+      state.benchTab = tab;
+      ["tabAsrBars", "tabF1Bars", "tabEpsCurve"].forEach((id) => {
+        el(id).className = id === btnId ? "pill-tab active" : "pill-tab";
+      });
+      renderBenchmarkChart();
+    }
+    el("tabAsrBars").addEventListener("click", () => setBenchTab("asr", "tabAsrBars"));
+    el("tabF1Bars").addEventListener("click", () => setBenchTab("f1", "tabF1Bars"));
+    el("tabEpsCurve").addEventListener("click", () => setBenchTab("eps", "tabEpsCurve"));
+
+    el("btnReplay").addEventListener("click", playReplay);
+    el("btnReset").addEventListener("click", resetTerminals);
+
+    // Init
+    playReplay();
+  </script>
+</body>
+</html>

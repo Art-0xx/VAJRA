@@ -1,0 +1,76 @@
+{
+  "timestamp": "2026-12-12T14:52:38.849989",
+  "model": "defended_model.pt",
+  "tau": 0.5,
+  "mode": "heuristic",
+  "epsilon": 0.05,
+  "clean_detected": 1,
+  "clean_total": 3,
+  "adv_evaded": 1,
+  "adv_total": 1,
+  "false_positives": 0,
+  "benign_total": 3,
+  "latency_p50_ms": 76.411,
+  "latency_p99_ms": 1015.25,
+  "flow_throughput_per_sec": 1.26,
+  "waves": [
+    {
+      "wave": 1,
+      "port": 80,
+      "clean_prob": 0.3691735565662384,
+      "clean_verdict": "BENIGN",
+      "adv_prob": 0.0001967513671843335,
+      "adv_verdict": "BENIGN",
+      "evaded": false
+    },
+    {
+      "wave": 2,
+      "port": 80,
+      "clean_prob": 0.13174192607402802,
+      "clean_verdict": "BENIGN",
+      "adv_prob": 0.0003108949167653918,
+      "adv_verdict": "BENIGN",
+      "evaded": false
+    },
+    {
+      "wave": 3,
+      "port": 80,
+      "clean_prob": 0.9232625961303711,
+      "clean_verdict": "MALICIOUS",
+      "adv_prob": 0.00033202514168806374,
+      "adv_verdict": "BENIGN",
+      "evaded": true
+    }
+  ],
+  "benign": [
+    {
+      "sample": "HTTP-style exchange (Port 80)",
+      "prob": 0.015184933319687843,
+      "verdict": "BENIGN",
+      "is_false_positive": false
+    },
+    {
+      "sample": "HTTPS-style exchange (Port 443)",
+      "prob": 0.014902793802320957,
+      "verdict": "BENIGN",
+      "is_false_positive": false
+    },
+    {
+      "sample": "DNS-style exchange (Port 53)",
+      "prob": 0.015204669907689095,
+      "verdict": "BENIGN",
+      "is_false_positive": false
+    }
+  ],
+  "hulk_reconstruction": {
+    "clean_prob": 0.9976680874824524,
+    "clean_verdict": "MALICIOUS",
+    "fwd_packets": 3,
+    "bwd_packets": 6,
+    "duration_us": 4785.5377197265625,
+    "note": "Structural reconstruction from CSV aggregate stats, not a raw-PCAP byte replay.",
+    "adv_prob": 0.0015229014679789543,
+    "adv_verdict": "BENIGN",
+    "evaded": true
+  }
+}
